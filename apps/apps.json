@@ -340,7 +340,7 @@
         "Id": "xwall",
         "Name": "XWall",
         "Type": "Binary Core",
-        "Version": "1.1.9",
+        "Version": "1.1.10",
         "Description": "全流量交给 Xray，由 Xray 规则集自动分流（国内直连 / 国外代理）。",
         "Icon": "shield-check",
         "StartCommand": "/data/softcenter/bin/xwall start",
@@ -355,7 +355,7 @@
             {
                 "Name": "xwall",
                 "Path": "apps/xwall/xwall",
-                "Sha256": "8148d13dd0f7be9526afa5f6da41d75ffab06cf1f75ee51d75c4282212abfb95",
+                "Sha256": "51dcbdaea9639a954e4ff35397371cb05e8a5beb373811fdb90fad4fd54fe859",
                 "Mode": "0755"
             },
             {

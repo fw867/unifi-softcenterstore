@@ -114,6 +114,25 @@ count_entries() {
 DIRECT_LIST=$(decode_b64 "$PROXY_WHITE_LIST")
 
 have_core() { [ -x "$XRAY_BIN" ]; }
+
+# Xray 26.12.22 起 blackhole 出站被废弃，改为 freedom + firewall 阻断。
+# 旧内核不认识 firewall 字段，不能直接替换，否则阻断出站会被当成普通直连。
+core_has_freedom_firewall() {
+    local ver
+    ver=$("$XRAY_BIN" version 2>/dev/null | head -n 1 | awk '{print $2}' | sed 's/^v//')
+    [ -n "$ver" ] || return 1
+    printf '%s\n' "$ver" | awk -F. '
+        NF < 3 { exit 1 }
+        {
+            if ($1 + 0 > 26) exit 0
+            if ($1 + 0 < 26) exit 1
+            if ($2 + 0 > 12) exit 0
+            if ($2 + 0 < 12) exit 1
+            if ($3 + 0 >= 22) exit 0
+            exit 1
+        }'
+}
+
 # 资产是否可用：不仅看"非空"，还要看大小与分类是否对。
 # 截断的 .dat 会以 EOF 报错；而官方 v2fly 的 geosite 没有 gfw 分类，
 # 被核心升级覆盖后 XWall 的 geosite:gfw 规则会直接失效（同样报 EOF）。
@@ -184,6 +203,8 @@ build_xray_config() {
     local out_send="0.0.0.0"
     local q_strategy="UseIPv4"
     local d_strategy="UseIPv4"
+    local block_modern="0"
+    core_has_freedom_firewall && block_modern="1"
 
     if [ "$XWALL_IPV6_ENABLE" = "1" ]; then
         msg="全能双栈 IPv6 开启版"
@@ -338,6 +359,7 @@ build_xray_config() {
        --arg dnsListen "$dns_listen" \
        --argjson dnsPort "$DNS_PORT" \
        --arg dnsHijack "$DNS_HIJACK" \
+       --arg blockModern "$block_modern" \
        --arg socks_en "$XWALL_SOCKS_ENABLE" \
        --arg socks_port "$XWALL_SOCKS_PORT" \
        --arg socks_listen "$socks_listen_ip" \
@@ -469,17 +491,28 @@ build_xray_config() {
           {
             "tag": "direct",
             "protocol": "freedom",
-            "settings": { "domainStrategy": $dStrategy }
+            "settings": {},
+            "streamSettings": { "sockopt": { "domainStrategy": $dStrategy } }
           },
           {
-            "tag": "block",
-            "protocol": "blackhole"
-          },
+            "tag": "block"
+          } + (if $blockModern == "1" then
+            {
+              "protocol": "freedom",
+              "settings": {
+                "firewall": [
+                  { "action": "block", "delay": "0", "logLevel": "none" }
+                ]
+              }
+            }
+          else
+            { "protocol": "blackhole" }
+          end),
           {
             "tag": "dns-out",
             "protocol": "dns"
           }
-        ]) | map(if .protocol == "blackhole" or .protocol == "dns" then . else . + {"sendThrough": $outSend} end)
+        ]) | map(if .tag == "block" or .protocol == "blackhole" or .protocol == "dns" then . else . + {"sendThrough": $outSend} end)
       )
       }
     ' > "$XRAY_JSON.tmp"
