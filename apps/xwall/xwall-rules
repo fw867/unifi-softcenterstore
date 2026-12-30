@@ -128,7 +128,22 @@ start_bootstrap_proxy() {
 
     # 把 tag=proxy 的出站排到最前（Xray 默认用第一个出站）
     jq -n --slurpfile u /tmp/xwall_boot_outbounds.json --argjson port "$BOOT_PORT" '
-      ($u[0].outbounds) as $o
+      # Xray 26.12+ 不再接受 settings.vnext / settings.servers；与主脚本保持同一转换规则。
+      def flat_outbound:
+        if (.settings | type) != "object" then . else
+          .settings as $s
+          | if (($s | has("vnext")) and (($s.vnext | type) == "array") and (($s.vnext | length) > 0)) then
+              ($s.vnext[0]) as $e
+              | ((($e.users // []) | .[0]) // {}) as $u
+              | .settings = (($s | del(.vnext)) + $u + ($e | del(.users)))
+            elif (($s | has("servers")) and (($s.servers | type) == "array") and (($s.servers | length) > 0)) then
+              ($s.servers[0]) as $e
+              | ((($e.users // []) | .[0]) // {}) as $u
+              | .settings = (($s | del(.servers)) + $u + ($e | del(.users)))
+            else .
+            end
+        end;
+      ($u[0].outbounds | map(flat_outbound)) as $o
       | { "log": { "loglevel": "warning" },
           "inbounds": [ { "tag": "boot-socks", "protocol": "socks", "listen": "127.0.0.1",
                           "port": $port, "settings": { "udp": false } } ],

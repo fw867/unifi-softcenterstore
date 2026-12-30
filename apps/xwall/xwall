@@ -347,8 +347,25 @@ build_xray_config() {
       def cleanList: split("\n") | map(gsub("\\r"; "") | gsub("^[[:space:]]+"; "") | gsub("[[:space:]]+$"; "")) | map(select(length > 0 and (startswith("#") | not)));
       def isIpEntry: test("^[0-9]{1,3}(\\.[0-9]{1,3}){3}(/[0-9]{1,2})?$") or (test("^[0-9a-fA-F:]+(/[0-9]{1,3})?$") and test(":"));
       def asDomain: if test("^(domain|full|keyword|regexp|geosite|ext):") then . elif startswith("*.") then "domain:" + .[2:] else "domain:" + . end;
+      # Xray 26.12+ 移除了出站里的嵌套结构：VLESS/VMess 的 settings.vnext 和
+      # Trojan/Shadowsocks/SOCKS/HTTP 的 settings.servers。面板里保存的原配置不动，
+      # 生成运行配置时把旧结构等价转换成新版要求的扁平 settings；新格式原样保留（幂等）。
+      def flat_outbound:
+        if (.settings | type) != "object" then . else
+          .settings as $s
+          | if (($s | has("vnext")) and (($s.vnext | type) == "array") and (($s.vnext | length) > 0)) then
+              ($s.vnext[0]) as $e
+              | ((($e.users // []) | .[0]) // {}) as $u
+              | .settings = (($s | del(.vnext)) + $u + ($e | del(.users)))
+            elif (($s | has("servers")) and (($s.servers | type) == "array") and (($s.servers | length) > 0)) then
+              ($s.servers[0]) as $e
+              | ((($e.users // []) | .[0]) // {}) as $u
+              | .settings = (($s | del(.servers)) + $u + ($e | del(.users)))
+            else .
+            end
+        end;
 
-      ($user[0].outbounds | map(select(.tag != "direct" and .tag != "block" and .tag != "dns-out"))) as $userOutbounds |
+      ($user[0].outbounds | map(flat_outbound | select(.tag != "direct" and .tag != "block" and .tag != "dns-out"))) as $userOutbounds |
       ($whiteDomains | cleanList) as $wdAll | ($whiteIps | cleanList) as $wiAll |
       ($blackDomains | cleanList) as $bdAll | ($blackIps | cleanList) as $biAll |
       (($wdAll | map(select(isIpEntry | not) | asDomain)) + ($wiAll | map(select(isIpEntry | not) | asDomain))) as $whiteDomRule |
